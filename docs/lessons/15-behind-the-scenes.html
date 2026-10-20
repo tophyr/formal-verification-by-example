@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the work went in practice</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="inner">
+  <a class="home" href="../index.html">Formal Verification by Example</a>
+  <span><a href="../index.html#lessons">All lessons</a> &nbsp; <button class="theme-toggle" type="button">Dark</button></span>
+</div></header>
+<main>
+
+<p class="kicker">Lesson 15</p>
+<h1>How the work went in practice</h1>
+<p class="lede">The stages read as a straight line from the PRD to the proofs; this lesson follows
+the same work in the order it actually happened, as an example of what the process looks like in
+practice and of what each step caught.</p>
+
+<h2>Stages 0 to 2: checking the documents against the real program</h2>
+<p>The PRD came first. Each question that Stage 1 raised about it was then settled by running the
+original program rather than by reading its code: what Python's <code>float("nan")</code> does with
+<code>--threshold nan</code>, that its argument parser accepts <code>--thr</code> as an abbreviation of
+<code>--threshold</code>, and so on. The live API was sampled as well: 4,306 records, all with
+timestamps in the same UTC format, and an unknown site number returns HTTP 200 with an empty list
+rather than a 404. Only then was the model written, in maths notation
+(<a href="04-the-model.html">Lesson 4</a>).</p>
+
+<h2>Stage 3: writing the spec in Lean</h2>
+<p>Lean rejected the first version of the spec of a valid response. It used
+<code>List.Forall₂</code> ("these two lists correspond element by element"), which is in Mathlib,
+Lean's large maths library, and this project uses only Lean's core library, so that it builds in
+seconds and depends on less unchecked code. The rewrite states the correspondence directly, with
+equal lengths and a condition at each index, which is also clearer to read
+(<a href="07-the-spec.html">Lesson 7</a>).</p>
+
+<h2>Stage 4: the code, then a check that the tests can fail</h2>
+<p>The code was written with the coming proofs in mind (<a href="08-implementation.html">Lesson 8</a>).
+Before it was committed, four bugs were planted to confirm that the tests could fail.</p>
+
+<h2>Stage 5: dividing up the proof work</h2>
+<p>Before any proofs were handed out, the hardest technique was tried on its own: inverting the
+calendar formula by showing that it never decreases and checking all 400 years of an era
+(<a href="11-proof-techniques.html">Lesson 11</a>). Only once that worked were the rest of the
+proofs divided up.</p>
+<p>The whole project, proofs included, was written by an AI coding agent (Claude, in Claude Code),
+directed by the repository's owner. For the proofs, it split the work across four
+<strong>sub-agents</strong>: separate instances of the agent, running at the same time, each in its
+own copy of the repository (a git worktree) starting from <code>stage-4</code>:</p>
+<div class="table-wrap"><table>
+<tr><th>Worker</th><th>Assignment</th></tr>
+<tr><td>1</td><td><code>Proofs/Decimal.lean</code>: 10 theorems (comparison, rounding, parsing, rendering)</td></tr>
+<tr><td>2</td><td><code>Proofs/Calendar.lean</code>: 8 theorems (day count, instants, timestamp parser, 12-hour clock)</td></tr>
+<tr><td>3</td><td><code>Proofs/Select.lean</code> and <code>Proofs/Decode.lean</code>: 5 theorems</td></tr>
+<tr><td>4</td><td><code>Proofs/Args.lean</code> and <code>Proofs/Render.lean</code>: 13 theorems</td></tr>
+<tr><td>main session</td><td><code>Proofs/Program.lean</code>: the whole-program theorems, including <code>never_silently_fails</code></td></tr>
+</table></div>
+<p>Who writes a proof doesn't matter, because the kernel checks every one
+(<a href="01-what-is-fv.html">Lesson 1</a>). The statements are what matter, because nothing checks
+that they say what was meant. A worker that can't prove a theorem can always make it provable by
+weakening its statement, and a weaker statement is a weaker guarantee. So the first rule each
+worker was given protected the statements:</p>
+<pre class="output"><code>- Do NOT change theorem statements, anything in LakeLevel/Spec/, LakeLevel/Types.lean,
+  LakeLevel.lean, or other Proofs files. If a statement is false or unprovable as written,
+  stop on that theorem and report the exact counterexample/reason and a proposed minimal
+  fix — do not apply it.
+- You MAY restructure an Impl function in LakeLevel/Impl/Calendar.lean only if behavior is
+  unchanged and it's needed for provability; `lake build` (which runs test/Tests.lean) must
+  still pass, and you must list every such change in your report.
+- Forbidden: sorry, admit, native_decide, `decide +native`, new axioms, Mathlib/Batteries.</code></pre>
+<p>A worker could only report a problem with a statement. Changing one was left to the main
+session, after review.</p>
+
+<h3>Reviewing the workers' results</h3>
+<p>Each worker reported back with a commit, and each was read before it was merged:</p>
+<ul>
+  <li><strong>The decimal worker reported unused hypotheses</strong> (<code>1 ≤ n</code> on three
+  printing theorems). As instructed, it didn't change the statements; it reported them. The main
+  session removed the hypotheses, which strengthened the theorems
+  (<a href="11-proof-techniques.html">Lesson 11</a>).</li>
+  <li><strong>The argument-parsing worker deleted theorem doc comments</strong> while restructuring its
+  file. They were restored. They don't affect correctness, but doc comments are where each theorem
+  says, for a reviewer, what it claims.</li>
+  <li><strong>The decode worker split <code>decode</code></strong> into named steps. That was
+  allowed, since its behaviour was unchanged and the tests still passed
+  (<a href="11-proof-techniques.html">Lesson 11</a>).</li>
+</ul>
+
+<h2>Stage 6: checking the checks</h2>
+<ul>
+  <li>The end-to-end tests' call counter used the wrong file pattern, so every "no POST" check
+  passed whatever the program did. A positive control caught it
+  (<a href="12-planted-bugs.html">Lesson 12</a>).</li>
+  <li>The curl contract test's own harness captured exit codes wrongly, because curl's output with
+  these flags has no trailing newline. The check failed on behaviour that was actually correct, and
+  the harness was fixed rather than the expected value.</li>
+  <li>Planting "reject responses without <code>siteNumber</code>" passed every test and broke a
+  proof, so a fixture without <code>siteNumber</code> was added
+  (<a href="12-planted-bugs.html">Lesson 12</a>).</li>
+</ul>
+
+<h2>After Stage 6: reviewing the statements</h2>
+<ul>
+  <li>Reading the theorem statements against the requirements showed that
+  <code>parseArgs_dup</code> is narrower than requirement A20 (<a href="07-the-spec.html">Lesson 7</a>).</li>
+  <li>A negative test of the audit that also edited the obligation list "passed", which showed that
+  the list itself needs review (<a href="12-planted-bugs.html">Lesson 12</a>).</li>
+</ul>
+
+<h2>Where the problems were found</h2>
+<div class="table-wrap"><table>
+<tr><th>Found by…</th><th>What</th></tr>
+<tr><td>trying to write requirements (Stage 1)</td><td>the NaN threshold bug, string-compared timestamps, URL injection, float rounding</td></tr>
+<tr><td>the type checker (Stage 3)</td><td>missing index-bound proofs; an under-specified correspondence between records and readings</td></tr>
+<tr><td>planting bugs</td><td>a test gap (missing <code>siteNumber</code>); a vacuous test; an audit that couldn't see deletions</td></tr>
+<tr><td>the proofs (Stage 5)</td><td>an over-weak spec (unused hypotheses); no implementation bugs</td></tr>
+<tr><td>running both programs side by side (Stage 6)</td><td>an error in the Stage 1 analysis</td></tr>
+<tr><td>reading statements against requirements</td><td>a theorem narrower than its requirement</td></tr>
+</table></div>
+<p>The proofs themselves found no bugs in the implementation. Most of the bugs were found earlier,
+while the requirements and the spec were being written precisely enough to state the theorems.
+What the proofs add is a guarantee that no bugs of those kinds are left, for any input, and they
+keep that true through later changes, because a change that breaks a proof doesn't build.</p>
+
+<nav class="pager">
+  <a class="prev" href="14-shell-and-tcb.html"><span class="label">← Previous</span>The shell and the trusted base</a>
+  <a class="next" href="16-takeaways.html"><span class="label">Next →</span>What to take back to your day job</a>
+</nav>
+</main>
+</body>
+</html>

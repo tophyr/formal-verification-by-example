@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading Lean, part 2: statements and theorems</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="inner">
+  <a class="home" href="../index.html">Formal Verification by Example</a>
+  <span><a href="../index.html#lessons">All lessons</a> &nbsp; <button class="theme-toggle" type="button">Dark</button></span>
+</div></header>
+<main>
+
+<p class="kicker">Lesson 6</p>
+<h1>Reading Lean, part 2: statements and theorems</h1>
+<p class="lede">A spec is made of claims about the code rather than code that runs, so the next
+piece of Lean to learn is how it writes a claim, and how a theorem proves one.</p>
+
+<p>This lesson builds on the functions and data types of
+<a href="05-reading-lean.html">Lesson 5</a>. </p>
+
+<h2>Statements: <code>Prop</code> versus <code>Bool</code></h2>
+<p>This is the first real difference from C++. A <code>Bool</code> is a runtime value,
+<code>true</code> or <code>false</code>. A <code>Prop</code> is a <em>statement</em>, which might be
+true or false and which you might be able to prove. <code>2 + 2 = 4</code> is a Prop. So is
+"every list has a latest reading", which you can't compute but can prove.</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Prog.lean:66-73">/-- HTTP success. -/
+def ok2xx (status : Nat) : Prop := 200 ≤ status ∧ status &lt; 300
+
+instance (s : Nat) : Decidable (ok2xx s) := by unfold ok2xx; infer_instance
+
+/-- The world delivered this POST. -/
+def Delivered (w : World) (q : Request) : Prop :=
+  ∃ status, w.post q = .response status ∧ ok2xx status</code></pre>
+<p><code>ok2xx</code> is a statement about a status code (<code>∧</code> is "and"; the table at the
+end of this lesson lists the other symbols). A Prop can't go in an <code>if</code> by itself,
+because Lean has no general way to compute whether a statement is true. The
+<code>instance … Decidable</code> line supplies a way for <code>ok2xx</code>, so the program may use
+<code>if ok2xx st then …</code>; without it, that <code>if</code> fails to compile. An
+<code>instance</code> is roughly like specializing <code>std::hash</code> for your own type: it tells
+the compiler how to provide something, here <code>Decidable (ok2xx s)</code> for any
+<code>s</code>, and the compiler finds it whenever it's needed.</p>
+<p>The part after <code>by</code> builds that instance using <strong>tactics</strong>, which
+<a href="09-lean-proofs.html">Lesson 9</a> covers. Briefly: <code>unfold ok2xx</code> replaces
+<code>ok2xx s</code> with its definition, <code>200 ≤ s ∧ s &lt; 300</code>, and
+<code>infer_instance</code> asks Lean to build the instance from ones it already has: comparisons
+of <code>Nat</code>s are decidable, and so is an "and" of two decidable statements. The
+<code>unfold</code> is needed because Lean's search for instances doesn't look inside a
+<code>def</code>.</p>
+<p><code>Delivered</code> says "there exists a status such that the world answered the POST with that
+status, and it's 2xx". It's never computed; it only appears in theorems.</p>
+
+<h2>A spec and its implementation</h2>
+<p>Specs are written as Props so they can say things code can't, like "for every list" or
+"there exists an index". The implementation is written with Bools so it can run. Compare the
+spec of a decimal's value with the implementation of comparison:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Decimal.lean:12-13">/-- The rational number a `Dec` denotes: `m / 10^e`. All semantics go through this. -/
+def Dec.val (d : Dec) : Rat := (d.m : Rat) / ((10 ^ d.e : Nat) : Rat)</code></pre>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Impl/Decimal.lean:7-9">/-- Exact comparison `a ≤ b`, by cross-multiplying: `a.m·10^b.e ≤ b.m·10^a.e`. -/
+def Dec.le (a b : Dec) : Bool :=
+  decide (a.m * ((10 ^ b.e : Nat) : Int) ≤ b.m * ((10 ^ a.e : Nat) : Int))</code></pre>
+<ul>
+  <li><code>Dec.val</code> and <code>Dec.le</code> are the functions <code>val</code> and
+  <code>le</code> in the namespace <code>Dec</code>. With a dot call, <code>d.val</code> is
+  <code>Dec.val d</code>, and <code>a.le b</code> is <code>Dec.le a b</code>.</li>
+  <li><code>(x : T)</code> means "<code>x</code>, as a <code>T</code>", and converts when needed, like
+  <code>static_cast&lt;T&gt;(x)</code>. <code>Dec.val</code> converts <code>d.m</code> to a
+  <code>Rat</code> and divides it by <code>10 ^ d.e</code>, also converted, so the result is an exact
+  fraction. In <code>Dec.le</code>, <code>((10 ^ b.e : Nat) : Int)</code> computes
+  <code>10 ^ b.e</code> as a <code>Nat</code> and then converts it to an <code>Int</code>, so it can
+  be multiplied by <code>a.m</code>.</li>
+  <li><code>Dec.le</code> returns a <code>Bool</code>, but the comparison in its body is a Prop.
+  <code>decide</code> turns that Prop into <code>true</code> or <code>false</code> by running its
+  <code>Decidable</code> instance, the kind of instance described above for
+  <code>ok2xx</code>.</li>
+</ul>
+
+<h2>Function types</h2>
+<p>A function's type is written with arrows: one arrow per parameter, and the last type is the
+result. <code>Dec.le</code> has type <code>Dec → Dec → Bool</code>, and <code>nextDate</code> from
+<a href="05-reading-lean.html">Lesson 5</a> has type <code>Nat → Nat → Nat → Nat × Nat × Nat</code>.
+A parameter that is itself a function has a type written the same way. In
+<a href="07-the-spec.html">Lesson 7</a>, <code>DayCount</code> takes a parameter
+<code>f : Nat → Nat → Nat → Int</code>: a function from a year, a month and a day to a day
+number.</p>
+<p>The arrows group to the right, so <code>Dec → Dec → Bool</code> means
+<code>Dec → (Dec → Bool)</code>: a function that takes one <code>Dec</code> and returns a function
+that takes the other. So a function can be given fewer arguments than it has parameters, and the
+result is a function of the rest. This is called <strong>partial application</strong>.</p>
+<ul>
+  <li><code>Dec.le th.value</code> has type <code>Dec → Bool</code>: given a level, it says whether
+  the threshold <code>th.value</code> is at most that level, which is the program's alert test.
+  Lean prints it as <code>th.value.le</code>, the dot-call form.</li>
+  <li><code>nextDate 2024 12</code> has type <code>Nat → Nat × Nat × Nat</code>: given a day, it
+  returns the day after that day of December 2024. Applied to 31, it gives
+  <code>(2025, 1, 1)</code>.</li>
+</ul>
+<p>In C++ this takes <code>std::bind_front(le, th.value)</code> or a lambda; in Lean it's
+just a call with fewer arguments. The same arrow also means "implies" in statements, for a reason
+the next section explains.</p>
+
+<h2>Theorems are functions</h2>
+<p><code>Dec.le</code> is the "less than or equal" relation between two decimals: whether the
+number one stands for is at most the number the other stands for. That only means something once
+"the number a <code>Dec</code> stands for" is defined, and <code>Dec.val</code> is that definition:
+<code>m</code> / 10<sup><code>e</code></sup>, as an exact fraction. It's what makes ⟨15, 1⟩ and
+⟨150, 2⟩ the same number (<a href="05-reading-lean.html">Lesson 5</a>), and the spec states
+everything about decimals in terms of it.</p>
+<p><code>Dec.le</code> doesn't call <code>Dec.val</code>, though. It cross-multiplies whole
+numbers, and nothing in the code makes it obvious that this always agrees with comparing
+<code>a.val</code> and <code>b.val</code>. That agreement is a claim, and it needs a proof. Tests
+can try some pairs of decimals. A theorem says it for every pair:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Proofs/Decimal.lean:14-15">/-- Comparison is exactly rational `≤`. -/
+theorem Dec.le_iff (a b : Dec) : Dec.le a b = true ↔ a.val ≤ b.val := Dec.le_iff' a b</code></pre>
+<p>Read it as a function declaration, because that's literally what it is:</p>
+<ul>
+  <li>the <strong>name</strong> is <code>Dec.le_iff</code>;</li>
+  <li>the <strong>parameters</strong> are <code>(a b : Dec)</code>: any two decimals;</li>
+  <li>the <strong>result type</strong>, <code>Dec.le a b = true ↔ a.val ≤ b.val</code>, is the
+  statement;</li>
+  <li>the <strong>body</strong>, after <code>:=</code>, is the proof. Here it's just a call to a helper
+  theorem <code>Dec.le_iff'</code> that does the real work.</li>
+</ul>
+
+<h3>What a statement is</h3>
+<p>The statement sits where a function's result type goes, and it is a type: its own type is
+<code>Prop</code>. That's what makes it a statement. It's built from pieces that make Props, not
+Bools:</p>
+<ul>
+  <li><code>Dec.le a b</code> is a <code>Bool</code>, which the program computes.
+  <code>Dec.le a b = true</code> is a Prop: the claim that the program's answer is
+  <code>true</code>. In Lean, <code>=</code> always makes a claim; it is not a run-time test.</li>
+  <li><code>a.val ≤ b.val</code> is a Prop: the claim that one fraction is at most the other.</li>
+  <li><code>↔</code> joins two Props into one: the left side holds exactly when the right side
+  does.</li>
+</ul>
+<p>Lean's own description of the theorem shows what happened to the parameters:</p>
+<pre class="output"><code>Dec.le_iff : ∀ (a b : Dec), a.le b = true ↔ a.val ≤ b.val</code></pre>
+<p>They became <code>∀ (a b : Dec)</code>, "for all decimals <var>a</var> and <var>b</var>", and
+<code>Dec.le a b</code> is printed in its dot-call form, <code>a.le b</code>. In English: for any
+two decimals, the program's comparison says yes exactly when the first number is at most the
+second.</p>
+<p>A statement is only a claim. Writing one doesn't make it true, and a false statement is just
+as well-formed as a true one. This one says the comparison could simply have compared the
+<code>m</code> fields:</p>
+<pre><code>∀ (a b : Dec), Dec.le a b = true ↔ a.m ≤ b.m</code></pre>
+<p>Lean accepts it as a <code>Prop</code>, but it's false. 1.5 is ⟨15, 1⟩ and 2 is ⟨2, 0⟩, so
+<code>Dec.le</code> says yes while 15 ≤ 2 is false. No proof of it exists; Lean can prove its
+negation instead. What makes <code>Dec.le_iff</code> a theorem rather than just a claim is the body
+after <code>:=</code>, a proof that the kernel has checked.</p>
+
+<h3>Where statements appear</h3>
+<ul>
+  <li><strong>As definitions.</strong> A <code>def</code> whose result type is <code>Prop</code>
+  names a statement: <code>ok2xx</code> and <code>Delivered</code> above, and the whole spec in
+  <a href="07-the-spec.html">Lesson 7</a>.</li>
+  <li><strong>As hypotheses.</strong> A parameter whose type is a statement is an assumption. In
+  the headline theorem from Lesson 1, <code>(h0 : exitCode argv w = 0)</code> is one: you can only
+  use the theorem by handing it evidence that the exit code was 0.</li>
+  <li><strong>In code, when decidable.</strong> <code>if ok2xx st then …</code> uses a statement at
+  run time, which its <code>Decidable</code> instance allows. <code>decide</code> in
+  <code>Dec.le</code> does the same.</li>
+  <li><strong>As goals.</strong> While a proof is being written, Lean shows the statement still
+  left to prove; <a href="09-lean-proofs.html">Lesson 9</a> shows this.</li>
+</ul>
+<p>A proof of "A implies B" is a function that takes a proof of A and returns a proof of B, which
+is why a hypothesis can be a parameter.</p>
+<p>So "the theorem is proved" means "this function type-checks". The type checker (the kernel)
+is the proof checker. </p>
+<p>It's also why Lean insists that every function is <strong>total</strong>: every case handled,
+and every call guaranteed to finish. A proof about a function works from its definition, and a
+definition that might loop forever gives a proof nothing to work from. Code that Lean can't show
+terminates must be marked <code>partial</code>, and then nothing can be proved about what it
+computes. In this repository exactly one function is <code>partial</code>: the shell's
+interpreter loop in
+<a data-gh="blob/stage-6/Main.lean#L71" href="../../Main.lean"><code>Main.lean</code></a>, which
+is outside the proofs anyway.</p>
+
+<h2><code>sorry</code>: the placeholder</h2>
+<p><code>sorry</code> closes any goal without proving it. The compiler accepts it with a warning.
+It's how you write a theorem's statement before its proof, the way you might write
+<code>throw std::logic_error("TODO")</code>. Anything built on <code>sorry</code> is marked as
+depending on the axiom <code>sorryAx</code>, which is how the audit finds it. In Stage 3, the
+subject of the next lesson, every proof in the repository was <code>sorry</code>.</p>
+
+<h2>Symbols in statements</h2>
+<div class="table-wrap"><table>
+<tr><th>Symbol</th><th>Read as</th><th>Symbol</th><th>Read as</th></tr>
+<tr><td><code>∀ x, P x</code></td><td>for every <var>x</var>, P holds</td><td><code>∃ x, P x</code></td><td>there is some <var>x</var> for which P holds</td></tr>
+<tr><td><code>A ∧ B</code></td><td>A and B</td><td><code>A ∨ B</code></td><td>A or B</td></tr>
+<tr><td><code>¬ A</code></td><td>not A</td><td><code>A → B</code></td><td>A implies B (also: function type)</td></tr>
+<tr><td><code>A ↔ B</code></td><td>A if and only if B</td><td><code>x ∈ xs</code></td><td><var>x</var> is an element of <var>xs</var></td></tr>
+<tr><td><code>h : P</code></td><td><code>h</code> is a proof of P</td><td><code>xs[i]</code></td><td>the <var>i</var>-th element (needs a proof that <var>i</var> is in range!)</td></tr>
+</table></div>
+
+<div class="box try"><span class="box-title">Try it</span>
+<p>Open <a data-gh="blob/stage-6/LakeLevel/Spec/Calendar.lean" href="../../LakeLevel/Spec/Calendar.lean"><code>LakeLevel/Spec/Calendar.lean</code></a>
+and read <code>leap</code>, <code>dim</code> and <code>ValidDate</code>. <code>leap</code> is a
+statement, and <code>dim</code> uses it in an <code>if</code>. Find the line that makes that
+allowed.</p>
+</div>
+
+<nav class="pager">
+  <a class="prev" href="05-reading-lean.html"><span class="label">← Previous</span>Reading Lean, part 1</a>
+  <a class="next" href="07-the-spec.html"><span class="label">Next →</span>The spec in Lean</a>
+</nav>
+</main>
+</body>
+</html>

@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The spec in Lean</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="inner">
+  <a class="home" href="../index.html">Formal Verification by Example</a>
+  <span><a href="../index.html#lessons">All lessons</a> &nbsp; <button class="theme-toggle" type="button">Dark</button></span>
+</div></header>
+<main>
+
+<p class="kicker">Lesson 7 · Stage 3</p>
+<h1>The spec in Lean</h1>
+<p class="lede">With the program's behaviour worked out in maths notation, the next step is to
+write it in Lean, so that the code has something exact to be proved against.</p>
+
+<p><a href="04-the-model.html">Lesson 4</a> worked out what the program should do: what a correct
+rounding is, which reading counts as the most recent, what a valid response looks like. That
+description is clear to a person, but a proof can't refer to it and nothing checks it. Written in
+Lean, the same description becomes the <strong>specification</strong>, or spec. Lean checks every
+definition in it, and proofs about the code can refer to it.</p>
+<p>The spec comes with <strong>obligations</strong>: theorems stating that the code meets it. They
+are written now, before the code exists, with <code>sorry</code> (the placeholder from
+<a href="06-lean-statements.html">Lesson 6</a>) in place of each proof. If you've used test-driven
+development, the order is familiar: there, the tests are written first, from the spec, and the
+code is then written to make them pass. The obligations play the part of those tests, and as in
+test-driven development, writing them first means they can't be shaped to fit whatever the code
+happens to do. The difference is in what passing means. A test checks the inputs it was written
+for; an obligation, once proved, holds for every input. The rest of the project is the work of
+replacing each <code>sorry</code> with a real proof.</p>
+<p>This lesson covers:</p>
+<ul>
+  <li>how the repository keeps the spec, the code and the proofs apart;</li>
+  <li>four parts of the spec, each written in a different style;</li>
+  <li>the description of a whole run of the program, in Lean;</li>
+  <li>the 48 obligations, and the script that counts how many are proved;</li>
+  <li>what writing the spec in Lean caught before any code existed;</li>
+  <li>how to tell whether a statement says what was meant.</li>
+</ul>
+
+<div class="stage-links">
+  <strong>Stage 3</strong>
+  <a data-gh="commit/407dbee">commit 407dbee</a>
+  <a data-gh="compare/stage-2...stage-3">what changed since stage-2</a>
+  <a data-gh="tree/stage-3/LakeLevel">LakeLevel/ at stage-3</a>
+  <a data-gh="blob/stage-3/docs/03-lean-spec.md" href="../../docs/03-lean-spec.md">docs/03-lean-spec.md</a>
+</div>
+
+<h2>Spec, code and proofs, kept apart</h2>
+<p>The Lean files are split into three directories: the spec, the implementation (the code that
+will run), and the proofs that connect the two. At Stage 3, only the spec is complete:</p>
+<div class="table-wrap"><table>
+<tr><th>Layer</th><th>Directory</th><th>At stage-3</th><th>Rule</th></tr>
+<tr><td><strong>Spec</strong></td><td><code>LakeLevel/Types.lean</code>, <code>LakeLevel/Spec/</code></td><td>complete</td><td><strong>never imports Impl</strong></td></tr>
+<tr><td><strong>Impl</strong></td><td><code>LakeLevel/Impl/</code></td><td>type signatures; bodies are <code>sorry</code></td><td></td></tr>
+<tr><td><strong>Proofs</strong></td><td><code>LakeLevel/Proofs/</code></td><td>theorem statements; proofs are <code>sorry</code></td><td>imports both</td></tr>
+</table></div>
+<p>The spec never imports the implementation, so it can't be defined in terms of it. Without
+that rule, the spec for rounding could say "the correct rounding is whatever the implementation's
+rounding function returns", and the proof that the code meets it would be one line that shows
+nothing. The rule can't stop the same algorithm being typed out a second time inside the spec,
+which <a href="04-the-model.html">Lesson 4</a> called a copied spec; only review catches that.
+Where the spec needs something only the implementation provides, it takes it as a parameter
+instead. The timestamp spec below needs the function that turns a date and time (a
+<code>Civil</code>) into an instant, so it takes one as a parameter,
+<code>secs : Civil → Instant</code>.</p>
+<p>At this stage the implementation is only signatures. Here is <code>select</code>, from
+<a href="05-reading-lean.html">Lesson 5</a>:</p>
+<pre><code class="lean" data-src="stage-3:LakeLevel/Impl/Select.lean:7-7">def select (rs : List Reading) : Option Reading := sorry</code></pre>
+
+<h2>Four parts of the spec</h2>
+<p><a href="04-the-model.html">Lesson 4</a> explained why each part of the spec is written in a
+different style from the code it describes: if the two worked the same way, a mistake in one
+would be the same mistake in the other. Here are four of those styles in Lean. Their doc comments
+cite requirement numbers from Stage 1 (<a href="03-requirements.html">Lesson 3</a>): R numbers
+are requirements, and A numbers are decisions recorded for questions the PRD left open.</p>
+
+<h3>Rounding, by relation</h3>
+<p>The report shows levels to two decimal places, so the spec has to say what a correct rounding
+is. <code>RoundsTo x k</code> says when the integer <code>k</code> is a correct rounding of the
+fraction <code>x</code>:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Decimal.lean:15-26">/-- **Rounding, relationally** (A4). `k` is a correct rounding of `x`, ties
+away from zero:
+
+* `x` is strictly within ½ of `k`, or
+* `x` is exactly ½ below `k` and positive (so `k` is farther from zero), or
+* `x` is exactly ½ above `k` and negative (likewise).
+
+No algorithm is given. Stage 5 proves exactly one `k` satisfies this. -/
+def RoundsTo (x : Rat) (k : Int) : Prop :=
+  ((k : Rat) - 1/2 &lt; x ∧ x &lt; (k : Rat) + 1/2) ∨
+  (x = (k : Rat) - 1/2 ∧ 0 &lt; x) ∨
+  (x = (k : Rat) + 1/2 ∧ x &lt; 0)</code></pre>
+<p><code>RoundsTo</code> is a statement (a <code>Prop</code>, as in
+<a href="06-lean-statements.html">Lesson 6</a>) about an exact fraction <code>x</code> and an
+integer <code>k</code>. Given a proposed answer, it says whether the answer is correct, but it
+gives no way to compute one. That is the relational style. The implementation, in
+<a href="08-implementation.html">Lesson 8</a>, computes the rounding with integer division
+instead.</p>
+
+<h3>The calendar, by characterization</h3>
+<p>To turn a date into a timestamp, the program counts days from 1 January 1970. The spec
+doesn't give a formula for that count.
+It gives two rules that only one function satisfies: 1 January 1970 is day 0, and each date's
+number is one more than the date before it. <code>nextDate</code>, from
+<a href="05-reading-lean.html">Lesson 5</a>, gives the date after a date:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Calendar.lean:36-49">/-- "Tomorrow": the obvious successor of a date. -/
+def nextDate (y mo d : Nat) : Nat × Nat × Nat :=
+  if d &lt; dim y mo then (y, mo, d + 1)
+  else if mo &lt; 12 then (y, mo + 1, 1)
+  else (y + 1, 1, 1)
+
+/-- **The day count, by characterization** (R23): `f` numbers days so that
+1970-01-01 is day 0 and every valid date's successor is one more.
+Any two such functions agree on every valid date. -/
+def DayCount (f : Nat → Nat → Nat → Int) : Prop :=
+  f 1970 1 1 = 0 ∧
+  ∀ y mo d, ValidDate y mo d →
+    let (y', mo', d') := nextDate y mo d
+    f y' mo' d' = f y mo d + 1</code></pre>
+<p><code>DayCount</code> is a property of a <em>function</em> <code>f</code> from a year, month
+and day to a day number. It doesn't say how to compute a day number; it says what any correct
+day-numbering must satisfy. <code>ValidDate y mo d</code> says the date exists (no 30 February).
+
+<code>let (y', mo', d') := nextDate y mo d</code> takes apart the triple that <code>nextDate</code>
+returns and names its parts; the <code>'</code> is just part of each name, as in <code>y'</code> for
+"the next <code>y</code>". The obligation
+is <code>DayCount days</code>: the implementation's day-counting function, <code>days</code>, has
+the property.</p>
+<div class="box caveat"><span class="box-title">A gap</span>
+<p>The doc comment says "any two such functions agree on every valid date". That's true (it
+follows by stepping from 1 January 1970 one day at a time), but it isn't itself proved in this
+repository. It's the argument for why <code>DayCount</code> is a good spec, and you're trusting
+it on paper. Proving it would be a good exercise.</p>
+</div>
+
+<h3>Timestamp parsing, as an inverse</h3>
+<p>The API sends times as text, such as <code>2026-10-20T03:55:09Z</code>. The parser must
+accept exactly the correctly written times, and turn each into an instant: a number of seconds
+since 1970. The spec says this by relating parsing to the opposite direction, printing a time as
+text:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Calendar.lean:68-72">/-- **What the timestamp parser must do**, in one equation (A2, R14, R41):
+it accepts exactly the canonical renderings of acceptable civil times, and
+returns the instant `secs` assigns them. -/
+def ParsesTimestamps (parse : String → Option Instant) (secs : Civil → Instant) : Prop :=
+  ∀ s t, parse s = some t ↔ ∃ c, c.Acceptable ∧ s = iso c ∧ t = secs c</code></pre>
+<p><code>iso c</code> prints the date and time <code>c</code> in the standard form,
+<code>YYYY-MM-DDTHH:MM:SSZ</code>. <code>c.Acceptable</code> says <code>c</code> is a real date and
+time with a year from 1970 to 9999. The statement says: for every string <code>s</code> and
+instant <code>t</code>, the parser returns <code>t</code> exactly when <code>s</code> is the
+printed form of some acceptable <code>c</code> and <code>t</code> is that <code>c</code>'s instant.
+So the parser must reject any text that isn't printed exactly that way (a missing
+<code>Z</code>, a 30 February, the year 10000), and must return the right instant for everything
+else. Printing a time is simple to write and to check by eye, which is why the spec describes
+parsing in terms of it.</p>
+
+<h3>"The most recent reading", declaratively</h3>
+<p>The API sends a list of readings, and the program reports the most recent one. If several
+share the latest time, it takes the first of them. The spec describes that reading without
+saying how to find it:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Response.lean:22-29">/-- **"The most recent reading"**, declaratively, over list indices (A1, R20–R22):
+`r` is at some index `i`; no reading is later than `r`; and every reading
+*before* index `i` is strictly earlier (so `r` is the first of the latest). -/
+def Latest (rs : List Reading) (r : Reading) : Prop :=
+  ∃ (i : Nat) (hi : i &lt; rs.length),
+    rs[i] = r ∧
+    (∀ (j : Nat) (hj : j &lt; rs.length), rs[j].t ≤ r.t) ∧
+    (∀ (j : Nat) (hj : j &lt; i), (rs[j]'(Nat.lt_trans hj hi)).t &lt; r.t)</code></pre>
+<p>(<code>.t</code> is a reading's time.) Look at the last line. In Lean you can't write <code>rs[j]</code> unless you can prove
+<code>j</code> is a valid index. Here we only know <code>j &lt; i</code> and <code>i &lt;
+rs.length</code>, so the spec has to supply the proof explicitly, written after a
+<code>'</code> as <code>rs[j]'proof</code>. The proof here is <code>Nat.lt_trans hj hi</code>,
+"<code>j &lt; i</code> and <code>i &lt; length</code>, so <code>j &lt; length</code>". In the line
+above it, plain <code>rs[j]</code> is enough because <code>hj : j &lt; rs.length</code> is already
+there, and Lean finds it by itself. The maths
+notation of Stage 2 didn't need this, so nobody noticed it was missing. Lean wouldn't accept the
+spec without it.</p>
+<div class="box cpp"><span class="box-title">C++ analogy</span>
+<p>It's as if <code>operator[]</code> only compiled when the compiler could see a proof that the
+index was in bounds. There's no undefined behavior, and occasionally you have to explain to
+the compiler why your index is fine.</p>
+</div>
+
+<h2>A run of the program, in Lean</h2>
+<p><a href="04-the-model.html">Lesson 4</a> described a run of the program as a value, a
+<code>Prog</code>: a chain of steps, each of which asks the outside world one question (or prints
+something, or ends the run) and holds a continuation, <code>k</code>, that says what to do with the
+answer. A <code>World</code> supplies the answers, one function per kind of question. Both are part of
+the spec:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Prog.lean:16-31">inductive Prog where
+  | done (exit : Nat)
+  | get (req : Request) (k : GetResult → Prog)
+  | zoneAt (t : Instant) (k : Zone → Prog)
+  | clock (k : Instant → Prog)
+  | out (s : String) (k : Prog)
+  | err (s : String) (k : Prog)
+  | post (req : Request) (k : PostResult → Prog)
+
+/-- Every possible environment. Each kind of question is asked at most once
+per run, so a function per question loses no generality. -/
+structure World where
+  get : Request → GetResult
+  zone : Instant → Zone
+  now : Instant
+  post : Request → PostResult</code></pre>
+
+<p><code>Prog.run</code> is the mathematical executor from <a href="04-the-model.html">Lesson 4</a>: the
+one that runs a <code>Prog</code> against any world. For each step, it feeds the world's answer to
+the continuation, records the event, and keeps going:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Prog.lean:43-52">/-- The meaning of a `Prog` in world `w`: the trace of events and the exit status. -/
+def Prog.run (p : Prog) (w : World) : List Event × Nat :=
+  match p with
+  | .done e =&gt; ([], e)
+  | .get r k =&gt; let x := (k (w.get r)).run w; (.get r :: x.1, x.2)
+  | .zoneAt t k =&gt; let x := (k (w.zone t)).run w; (.zone t :: x.1, x.2)
+  | .clock k =&gt; let x := (k w.now).run w; (.clock :: x.1, x.2)
+  | .out s k =&gt; let x := k.run w; (.out s :: x.1, x.2)
+  | .err s k =&gt; let x := k.run w; (.err s :: x.1, x.2)
+  | .post r k =&gt; let x := (k (w.post r)).run w; (.post r :: x.1, x.2)</code></pre>
+<p>Take the <code>.get r k</code> line. <code>w.get r</code> is the world's answer to the GET, and
+<code>k (w.get r)</code> passes it to the continuation, which returns the rest of the program.
+<code>(…).run w</code> runs that rest (it's <code>Prog.run</code> again, called with a dot, the way
+<a href="05-reading-lean.html">Lesson 5</a> describes). <code>let x := e; …</code> names the result <code>x</code>, like
+<code>auto x = e;</code>. <code>x</code> is a pair of a trace and an exit status, and
+<code>x.1</code> and <code>x.2</code> are its two parts. So the line returns the rest's trace with
+<code>.get r</code> in front, and the rest's exit status. The other lines differ only in which
+event they record and what they ask the world.</p>
+
+<h2>The obligations</h2>
+<p>All of the theorems to prove were written at this stage, with <code>sorry</code> as each
+proof. Here is the main one, which <a href="01-what-is-fv.html">Lesson 1</a> showed in its finished
+form, as it was committed in Stage 3:</p>
+<pre><code class="lean" data-src="stage-3:LakeLevel/Proofs/Program.lean:80-85">/-- **R62: "it should never silently fail to alert."** If the run exits 0 and
+the alert condition held, the alert was delivered. -/
+theorem never_silently_fails (argv : List String) (w : World) (cfg : Cfg) (S : Site) (R : Reading)
+    (h : parseArgs argv = .ok cfg) (hf : Fetched cfg w S R) (ha : ShouldAlert cfg R)
+    (h0 : exitCode argv w = 0) :
+    Delivered w (alertReq cfg S R) := sorry</code></pre>
+<p>In words: for every command line <code>argv</code> and every world <code>w</code>, if the
+arguments parse to a configuration <code>cfg</code>, a valid site <code>S</code> and reading
+<code>R</code> were fetched, an alert should be sent for that reading, and the program exited
+with status 0, then the alert was delivered. Each of those conditions is a statement defined in
+the spec, and each is a hypothesis of the theorem.</p>
+<p>There are 48 such obligations. Their names are frozen in
+<a data-gh="blob/stage-6/scripts/obligations.txt" href="../../scripts/obligations.txt"><code>scripts/obligations.txt</code></a>,
+generated from the <code>stage-3</code> tag, so that a later stage can't drop one without the
+audit below noticing.</p>
+
+<h3>The audit at Stage 3</h3>
+<p><a data-gh="blob/stage-3/scripts/Audit.lean" href="../../scripts/Audit.lean"><code>scripts/Audit.lean</code></a>
+asks Lean's kernel, the part that checks proofs, what each theorem's proof relies on. A proof
+that uses <code>sorry</code> is recorded as relying on it, so the audit can list every theorem
+that isn't really proved. A finished proof relies only on Lean's three standard axioms
+(<code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>), which any Lean
+proof may use. At <code>stage-3</code> the audit reports, correctly,
+that nothing is done:</p>
+<pre class="output fail"><code>$ lake env lean scripts/Audit.lean
+theorems proved from standard axioms only: 0
+theorems still depending on sorry: 48
+  [ …the 48 names, one per line… ]
+definitions still depending on sorry: 33
+  [ …the 33 names: the Impl functions, and the helper definitions in Proofs/ that use them… ]
+scripts/Audit.lean:61:0: error: audit failed</code></pre>
+
+<h2>What Lean caught at this stage</h2>
+<p>Nothing is proved yet, but Lean has already checked things that the maths version from Stage 2
+(<a href="04-the-model.html">Lesson 4</a>) could get wrong without anyone noticing: every name used is defined, every "for all" says what
+kind of value it ranges over, and every function is given the right number and types of
+arguments. Writing the spec in Lean also forced two decisions the maths version left out: the
+index proof in <code>Latest</code> above, and, in the spec of a valid response
+(<code>ValidResp</code>, shown later in this lesson), exactly how the list of JSON records matches
+the list of readings: the same length, with record <var>i</var> giving reading <var>i</var>.</p>
+
+<h2>Checking that the statements say what was meant</h2>
+<p>The kernel checks that each proof proves its statement. Whether a statement says what the
+requirements meant is a separate question, and the kernel can't answer it. When the audit later
+reports every obligation proved, that will mean each statement follows from the definitions. It
+won't mean the statements match the PRD, the one-page description of the program from
+<a href="02-the-prd.html">Lesson 2</a>. Only people reading the statements in
+<code>Proofs/</code> against the requirements can check that, which is why the statements are kept
+short and named after requirement numbers.</p>
+<p>Here is one where the statement is <strong>weaker than the requirement</strong>:</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Proofs/Args.lean:97-100">/-- Repeating an option is a usage error (A20), for every pair of values. -/
+theorem parseArgs_dup (o v w : String)
+    (ho : o ∈ ["--site", "--type", "--threshold", "--ntfy-topic"]) :
+    ∃ m, parseArgs [o, v, o, w] = .usage m := by</code></pre>
+<p>A20 says <em>any</em> option given twice is an error. This proves it only for the argument
+list <code>[o, v, o, w]</code>: the option, a value, the same option, another value, and nothing
+else. It says nothing about <code>--site 1 --json --site 2</code>, or <code>--site=1 --site 2</code>.
+(The implementation does reject those, and the end-to-end tests try
+<code>--json --json</code>, but that's tested, not proved.) Similarly, <code>parseArgs_site</code> and its siblings are
+about a command line containing only that one option.</p>
+<p>A theorem covering any repeated option is provable, and writing its statement is the exercise
+at the end of this lesson.</p>
+
+<h3>Equal digits or equal numbers</h3>
+<p>A statement can also say the wrong thing through a single symbol. As
+<a href="05-reading-lean.html">Lesson 5</a> showed, a <code>Dec</code> stores digits, so one number
+can be stored in more than one way, and <code>=</code> on two <code>Dec</code>s compares the digits,
+not the numbers. Here is the start of the spec of a valid response. The second clause is
+requirement A10: if the response has a <code>siteNumber</code>, it must be the requested site.</p>
+<pre><code class="lean" data-src="stage-6:LakeLevel/Spec/Response.lean:39-43">/-- **A valid response** (R10–R14), and the readings `rs` it denotes, in order. -/
+def ValidResp (secs : Civil → Instant) (site : Nat) (j : Json) (rs : List Reading) : Prop :=
+  j.getObjVal? "value1Type" = .ok (.str "Head") ∧
+  (∀ v, j.getObjVal? "siteNumber" = .ok v →
+      ∃ n, v = .num n ∧ (Dec.ofJson n).val = (site : Rat)) ∧</code></pre>
+<p><code>j.getObjVal? "siteNumber" = .ok v</code> says the response <code>j</code> has a
+<code>siteNumber</code> field with value <code>v</code>, and <code>v = .num n</code> says that value
+is a number, <code>n</code>. <code>Dec.ofJson n</code> is that JSON number as a <code>Dec</code>,
+with the same digits. The clause compares its <code>.val</code>, the number it stands for, with the site. Suppose
+it had compared digits instead, as <code>Dec.ofJson n = ⟨site, 0⟩</code>, and the code had been
+written the same way, with <code>Dec.ofJson n == ⟨site, 0⟩</code>. With both lines changed that way, the only lemma that needs changing is
+<code>checkSite_ok_iff</code>, restated to match, and its proof gets shorter. The result:</p>
+<pre class="output"><code>$ lake build
+Build completed successfully (57 jobs).
+$ lake env lean scripts/Audit.lean
+theorems proved from standard axioms only: 139 (obligations + helper lemmas)
+obligations (scripts/obligations.txt) fully proved: 48/48
+theorems still depending on sorry: 0
+definitions still depending on sorry: 0</code></pre>
+<p>Every proof goes through, the compile-time tests pass, and the audit is green. But the program
+now does something different. A response whose <code>siteNumber</code> is written
+<code>3963.0</code> names the same site, and Lean's JSON parser reads it as mantissa 39630 and
+exponent 1: different digits from ⟨3963, 0⟩. The real fixture for site 3963, decoded with only
+that one change to its text:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><code>"siteNumber": 3963</code></th><th><code>"siteNumber": 3963.0</code></th></tr>
+<tr><td><code>stage-6</code></td><td>accepted</td><td>accepted</td></tr>
+<tr><td>both lines changed</td><td>accepted</td><td>error: response is for a different site than 3963</td></tr>
+</table></div>
+<p>The spec and the code made the same mistake, so the theorem that they agree is still true. It's
+the copied-spec problem from <a href="04-the-model.html">Lesson 4</a>, in one symbol. No proof can
+catch it, because the proofs only compare the code with the spec, and the tests don't catch it
+either, because no fixture writes the site number with a decimal point. Only reading the
+statement does: for each <code>=</code> between two values, ask whether it should mean "the same
+representation" or "the same value". (The real code compares with <code>Dec.le</code> in both
+directions instead of <code>==</code>, for this reason; it's shown in
+<a href="12-planted-bugs.html">Lesson 12</a>.)</p>
+
+<p>A few obligations prove nothing deep, on purpose. <code>fetchReq_eq</code> states the exact
+HTTP request the program sends, and <code>signed_eq</code> states how a signed number is printed:
+the template style from <a href="04-the-model.html">Lesson 4</a>. Each is proved by
+<code>rfl</code>, which means both sides are the same once the definitions are expanded. They're
+there so that the exact format is written down in a theorem a reviewer will read.</p>
+
+<h2>Why every statement needs a reader</h2>
+<p>A proved obligation guarantees exactly what its statement says, for every input, and nothing
+about what the statement leaves out or gets wrong. The examples in this lesson show three ways a
+statement can differ from what was meant. In none of them does Lean, the audit or any proof
+fail:</p>
+<ul>
+  <li><strong>It covers fewer cases than the requirement.</strong> <code>parseArgs_dup</code> proves
+  that a repeated option is an error only for one exact shape of command line. Requirement A20 is
+  about every command line.</li>
+  <li><strong>A symbol compares something other than what was meant.</strong> Written with
+  <code>=</code> instead of <code>.val</code>, the site check compares digits instead of numbers.
+  With the code written the same way, every proof still goes through, and a response with
+  <code>"siteNumber": 3963.0</code> is rejected.</li>
+  <li><strong>It says nothing the code doesn't already say.</strong> A spec that computes its answer
+  the same way as the code (the copied spec from <a href="04-the-model.html">Lesson 4</a>) is proved
+  easily and checks nothing. A template equation such as <code>fetchReq_eq</code> is the same on
+  purpose, and is labelled as one; a copied spec is the same by accident, and nothing labels
+  it.</li>
+</ul>
+<p>In each case the proof is correct, and what it guarantees is still not what was meant. So each
+obligation has to be read by a person, against the requirement it claims to cover, with three
+questions:</p>
+<ol>
+  <li>Does it cover every case the requirement covers?</li>
+  <li>Does each <code>=</code>, <code>≤</code> and <code>↔</code> compare what was meant: the same
+  value, or the same representation?</li>
+  <li>Does it describe the answer differently from how the code computes it?</li>
+</ol>
+<p>The lessons that follow prove all 48 obligations. What those proofs guarantee is exactly what
+these statements say, and this reading is the only check that the statements say the right
+thing.</p>
+
+<div class="box try"><span class="box-title">Try it</span>
+<p>Write the statement (just the statement, ending in <code>:= sorry</code>) of a stronger
+duplicate-option theorem: "for every argument list in which some valued option occurs twice
+(in either <code>--opt v</code> or <code>--opt=v</code> form), <code>parseArgs</code> returns
+<code>.usage</code>". You'll find that saying "occurs twice" precisely is most of the work.</p>
+</div>
+
+<nav class="pager">
+  <a class="prev" href="06-lean-statements.html"><span class="label">← Previous</span>Reading Lean, part 2</a>
+  <a class="next" href="08-implementation.html"><span class="label">Next →</span>The implementation and its tests</a>
+</nav>
+</main>
+</body>
+</html>
